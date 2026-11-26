@@ -9,7 +9,7 @@ const { AppError, asyncHandler, parseOrThrow } = require('../middleware/errorHan
 // conversion to paise and never trusts an amount supplied later by Razorpay.
 const createOrderSchema = z.object({
   amount: z
-    .number({ invalid_type_error: 'amount must be a number in rupees' })
+    .number({ error: 'amount must be a number in rupees' })
     .positive('amount must be positive')
     .max(10_000_000, 'amount is too large')
     .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, {

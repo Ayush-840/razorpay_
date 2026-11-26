@@ -6,6 +6,10 @@ server-to-server events. Order state is persisted in SQLite so it can be queried
 
 Test mode only — this project is not intended for production use.
 
+**Live deployment:** <https://razorpay-rwh2.onrender.com> — demo page at `/`, health at `/health`. See
+[Verify it works](#verify-it-works) for copy-paste checks. Free Render instances sleep, so the first
+request after a period of inactivity can take up to a minute.
+
 ## Features
 
 - `POST /api/orders` — create an order (amount is entered in rupees, stored in paise).
@@ -16,6 +20,82 @@ Test mode only — this project is not intended for production use.
 - `GET /api/orders/:id` — fetch an order and its current status.
 - `GET /health` — liveness check.
 - `public/index.html` — optional static page for manual Checkout testing.
+
+## Verify it works
+
+Every check below can be run by anyone, in this order. Only the last step (a real payment) needs a
+Razorpay test account.
+
+### 1. Install and run the test suite
+
+```bash
+npm install
+npm test          # expect: Test Files 2 passed, Tests 28 passed
+```
+
+### 2. Start the server
+
+```bash
+cp .env.example .env    # fill in RAZORPAY_* values
+npm start               # http://localhost:3000
+curl -s http://localhost:3000/health   # {"status":"ok"}
+```
+
+If the process exits with `[config] Invalid environment configuration ...`, a required variable is
+missing — that is the intended fail-fast behaviour, not a crash bug.
+
+### 3. Check the API contract (no Razorpay keys required)
+
+```bash
+# validation: amount must be a positive number of rupees
+curl -s -X POST http://localhost:3000/api/orders \
+  -H 'Content-Type: application/json' -d '{"amount": -5}'
+# -> 400 {"error":{"code":"VALIDATION_ERROR",...}}
+
+# an unknown order is a 404, not a 500
+curl -s http://localhost:3000/api/orders/order_does_not_exist
+# -> 404 {"error":{"code":"ORDER_NOT_FOUND",...}}
+
+# an unsigned webhook is rejected
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:3000/api/webhooks/razorpay \
+  -H 'Content-Type: application/json' -d '{"event":"payment.captured"}'
+# -> 400
+```
+
+### 4. Send a correctly signed webhook (proves HMAC + replay handling)
+
+```bash
+set -a; . ./.env; set +a
+BODY='{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_test123","order_id":"order_test123"}}}}'
+SIG=$(node -e 'const c=require("crypto");process.stdout.write(c.createHmac("sha256",process.env.RAZORPAY_WEBHOOK_SECRET).update(process.argv[1]).digest("hex"))' "$BODY")
+
+curl -s -X POST http://localhost:3000/api/webhooks/razorpay \
+  -H 'Content-Type: application/json' \
+  -H "X-Razorpay-Signature: $SIG" \
+  -H 'X-Razorpay-Event-Id: evt_demo_1' \
+  --data "$BODY"
+# -> 200 {"received":true}
+# repeat the same command -> 200 {"received":true,"duplicate":true}
+```
+
+Change one byte of `$BODY` after signing and the response becomes `400 INVALID_SIGNATURE`.
+
+### 5. Real payment end-to-end
+
+Open `/`, enter an amount and click **Pay with Razorpay**, then pay with the test card
+`4111 1111 1111 1111` (any future expiry, any CVV). The page shows the verification result and
+`GET /api/orders/<order_id>` returns `"status": "paid"`.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| **Pay with Razorpay** does nothing; browser console shows a Content-Security-Policy error | The page's CSP must allow `checkout.razorpay.com` and Razorpay's `api.razorpay.com` iframe — the policy in `src/app.js` does this. A cached older build still has the restrictive default. | Hard-reload the page; redeploy if you run an old commit. |
+| Clicking the button shows `PAYMENT_PROVIDER_ERROR` (502) | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are placeholders or invalid. | Put real `rzp_test_...` keys in `.env` (or the host's env settings) and restart. |
+| Deploy fails, logs show `[config] Invalid environment configuration` then `Exited with status 1` | A required variable is unset on the host. `.env` is never uploaded and is not read there. | Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in the dashboard, then redeploy. |
+| `no open ports detected` | The process exited before listening (same config error as above). | Same fix; do not set `PORT` yourself. |
+| Webhook returns `400 INVALID_SIGNATURE` | The secret used to sign differs from `RAZORPAY_WEBHOOK_SECRET`, or a proxy re-serialised the body. | Copy the exact value from the Razorpay webhook configuration; the app hashes the raw bytes. |
+| Order shows `created` after a successful payment | Webhook not reachable (localhost without a tunnel) and the browser never called `/api/payments/verify`. | Use the demo page, or expose the server with a tunnel for webhooks. |
 
 ## Prerequisites
 
@@ -206,7 +286,8 @@ npm test
 
 - `tests/signature.test.js` — valid and tampered payment/webhook signatures, missing inputs.
 - `tests/api.test.js` — order creation, verification, callbacks, webhook handling, duplicate event
-  replay and error paths, using an in-memory SQLite database and a mocked Razorpay client.
+  replay, CSP headers for the checkout page and error paths, using an in-memory SQLite database and a
+  mocked Razorpay client.
 
 ## Project structure
 
@@ -228,6 +309,11 @@ tests/                   # signature + API tests
 ## Notes
 
 - Only test-mode keys are used; real customer data should never be sent to this service.
+- Security headers come from `helmet`, with an explicit Content-Security-Policy that permits Razorpay
+  Checkout (script, iframe and API origins) and keeps `default-src 'self'`. `upgrade-insecure-requests`
+  is intentionally omitted so the demo page also works over plain http on localhost.
+- `app.set('trust proxy', 1)` makes rate limiting key off the real client IP behind a single hosting
+  proxy (Render); without it every visitor shares one 120 req/min bucket.
 - Secrets come exclusively from the environment and are never returned by the API or written to logs.
 - `better-sqlite3` is used for storage; the schema and repository interface keep persistence isolated
   from the routes, so it can be swapped for another store if needed.

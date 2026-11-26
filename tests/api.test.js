@@ -93,6 +93,7 @@ describe('POST /api/orders', () => {
   it('rejects a non-numeric amount with 400 VALIDATION_ERROR', async () => {
     const res = await request(ctx.app).post('/api/orders').send({ amount: 'free' }).expect(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(res.body.error.message).toContain('amount must be a number in rupees');
     expect(ctx.repo.getOrder('order_test123')).toBeNull();
   });
 
@@ -100,6 +101,17 @@ describe('POST /api/orders', () => {
     ctx.razorpay.orders.create.mockRejectedValueOnce(new Error('bad request'));
     const res = await request(ctx.app).post('/api/orders').send({ amount: 499 }).expect(502);
     expect(res.body.error.code).toBe('PAYMENT_PROVIDER_ERROR');
+  });
+});
+
+describe('helmet CSP for the demo checkout page', () => {
+  it('allows Razorpay Checkout scripts and frames', async () => {
+    const res = await request(ctx.app).get('/').expect(200);
+    const csp = res.headers['content-security-policy'];
+    expect(csp).toContain('https://checkout.razorpay.com');
+    expect(csp).toMatch(/frame-src[^;]*https:\/\/api\.razorpay\.com/);
+    // upgrade-insecure-requests would rewrite the page's own API calls to https.
+    expect(csp).not.toContain('upgrade-insecure-requests');
   });
 });
 
@@ -291,6 +303,34 @@ describe('POST /api/webhooks/razorpay', () => {
 
     expect(res.body).toEqual({ received: true, duplicate: true });
     expect(ctx.repo.getOrder('order_test123').status).toBe('created');
+  });
+
+  it('does not clear the payment id when order.paid has no payment entity', async () => {
+    await createOrder(ctx.app);
+    await request(ctx.app)
+      .post('/api/payments/verify')
+      .send({
+        razorpay_order_id: 'order_test123',
+        razorpay_payment_id: 'pay_test456',
+        razorpay_signature: paymentSignature('order_test123', 'pay_test456'),
+      })
+      .expect(200);
+
+    const raw = JSON.stringify({
+      event: 'order.paid',
+      payload: { order: { entity: { id: 'order_test123' } } },
+    });
+    await request(ctx.app)
+      .post('/api/webhooks/razorpay')
+      .set('Content-Type', 'application/json')
+      .set('X-Razorpay-Signature', webhookSignature(raw))
+      .set('X-Razorpay-Event-Id', 'evt_order_paid')
+      .send(raw)
+      .expect(200);
+
+    const stored = ctx.repo.getOrder('order_test123');
+    expect(stored.status).toBe('paid');
+    expect(stored.payment_id).toBe('pay_test456');
   });
 
   it('acknowledges unhandled event types', async () => {

@@ -14,11 +14,13 @@ function createOrderRepo(db) {
 
   const getOrderStmt = db.prepare('SELECT * FROM orders WHERE razorpay_order_id = ?');
 
+  // COALESCE keeps values already recorded by /api/payments/verify when a
+  // webhook arrives without them (order.paid carries no payment signature).
   const markPaidStmt = db.prepare(`
     UPDATE orders
        SET status = 'paid',
-           razorpay_payment_id = @paymentId,
-           razorpay_signature = @signature,
+           razorpay_payment_id = COALESCE(@paymentId, razorpay_payment_id),
+           razorpay_signature = COALESCE(@signature, razorpay_signature),
            updated_at = @now
      WHERE razorpay_order_id = @orderId
   `);
