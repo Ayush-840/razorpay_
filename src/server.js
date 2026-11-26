@@ -11,7 +11,9 @@ try {
   config = loadConfig();
 } catch (err) {
   console.error(`[config] ${err.message}`);
-  console.error('[config] Copy .env.example to .env and fill in your Razorpay test keys.');
+  console.error(
+    '[config] Set these variables in .env locally, or in your hosting provider\'s environment settings (e.g. Render -> Environment). See .env.example.'
+  );
   process.exit(1);
 }
 

@@ -19,10 +19,10 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "razorpay": "^2.9.5",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "supertest": "^7.0.0",
-    "vitest": "^3.0.5"
+    "vitest": "^5.1.2"
   }
 }

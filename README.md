@@ -171,6 +171,25 @@ body): a replayed event returns `200 { "received": true, "duplicate": true }` an
 Razorpay retries non-2xx responses, so accepted events are acknowledged with `200` immediately.
 Invalid or missing signatures receive `400` and no state is changed.
 
+## Deploying to Render (optional)
+
+`.env` is git-ignored, so a host never reads it — set the same variables in the hosting dashboard
+(Render: **Service → Environment → Add Environment Variable**):
+
+| Key | Value |
+| --- | --- |
+| `RAZORPAY_KEY_ID` | your `rzp_test_...` key id |
+| `RAZORPAY_KEY_SECRET` | your test key secret |
+| `RAZORPAY_WEBHOOK_SECRET` | the secret configured on the Razorpay webhook |
+| `DATABASE_PATH` | `/var/data/data.db` when a persistent disk is mounted at `/var/data` |
+
+Without those variables the process exits with `[config] Invalid environment configuration ...` and
+Render reports the deploy as failed.
+
+Render's default filesystem is ephemeral: with the default `DATABASE_PATH=./data.db` the SQLite file
+is recreated on every deploy or restart, so order history is lost. Mount a disk and point
+`DATABASE_PATH` at it if orders must survive restarts. Do not set `PORT` — Render injects it.
+
 ## Manual end-to-end test
 
 1. `npm start`, open `http://localhost:3000/`.
